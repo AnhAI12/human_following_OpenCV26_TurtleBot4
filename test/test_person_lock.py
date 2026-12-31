@@ -104,3 +104,35 @@ def test_different_clothes_with_same_id_are_dropped():
     for _ in range(12):
         result = lock.update(*mixed(1, 0.85))
     assert result == (None, False) and lock.target_id is None
+
+
+def trousers_only(track_id):
+    """Very close: the head and shirt are above the image."""
+    image, _ = scene()
+    image[0:450, 400:560] = BLACK
+    return image, [Person(track_id, (400, 0, 560, 450))]
+
+
+def test_keeps_target_when_only_trousers_are_visible():
+    lock = locked_on_red()
+    for _ in range(60):
+        assert lock.update(*trousers_only(1)) == (0, False)
+    assert lock.update(*scene((1, 480, RED, BLACK))) == (0, False)
+
+
+def test_other_person_is_dropped_once_fully_visible():
+    lock = locked_on_red()
+    lock.update(*trousers_only(1))
+    for _ in range(12):
+        result = lock.update(*scene((1, 480, BLUE, BLACK)))
+    assert result == (None, False)
+
+
+def test_never_locks_or_finds_a_cut_person():
+    lock = PersonLock()
+    for _ in range(30):
+        assert lock.update(*trousers_only(1)) == (None, True)
+    lock = locked_on_red()
+    lock.update(*scene())
+    for _ in range(30):
+        assert lock.update(*trousers_only(8)) == (None, False)

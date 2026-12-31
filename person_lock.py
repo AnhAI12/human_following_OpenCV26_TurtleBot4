@@ -34,6 +34,13 @@ def colour_profile(image, xyxy):
     return parts
 
 
+def is_cut(image, xyxy):
+    """True if the box touches the top or a side of the image: the clothes cannot be judged."""
+    height, width = image.shape[:2]
+    x1, y1, x2, _ = xyxy
+    return y1 <= 0.02 * height or x1 <= 0.02 * width or x2 >= 0.98 * width
+
+
 def profile_distance(a, b):
     """0 = same colours, 1 = completely different."""
     upper, lower = (cv2.compareHist(p, q, cv2.HISTCMP_BHATTACHARYYA) for p, q in zip(a, b))
@@ -97,7 +104,8 @@ class PersonLock:
     def _choose(self, image, people):
         """Lock the person nearest the image centre after enough steady frames."""
         centre = image.shape[1] / 2.0
-        tracked = [i for i, p in enumerate(people) if p.track_id is not None]
+        tracked = [i for i, p in enumerate(people)
+                   if p.track_id is not None and not is_cut(image, p.xyxy)]
         if not tracked:
             self.candidate_id, self.candidate_count = None, 0
             return None, True
@@ -114,6 +122,8 @@ class PersonLock:
 
     def _still_same(self, image, index, people):
         box = people[index].xyxy
+        if is_cut(image, box):
+            return True         # e.g. only the trousers are visible: trust YOLO's ID for now
         if any(overlaps(box, p.xyxy) for k, p in enumerate(people) if k != index):
             return True         # colours are mixed while people cross; judge afterwards
         profile = colour_profile(image, box)
@@ -132,7 +142,7 @@ class PersonLock:
     def _find_again(self, image, people):
         scores = []
         for i, person in enumerate(people):
-            if person.track_id is None:
+            if person.track_id is None or is_cut(image, person.xyxy):
                 continue
             profile = colour_profile(image, person.xyxy)
             if profile is not None:

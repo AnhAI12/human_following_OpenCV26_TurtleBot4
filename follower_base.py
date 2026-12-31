@@ -92,7 +92,7 @@ class FollowerBase(Node):
         if target is not None:
             self.lost_since = None
             self.searched_angle = 0.0
-            linear, angular = self.follow(target, image.shape[1])
+            linear, angular = self.follow(target, image.shape[1], image.shape[0])
         elif hold:
             linear, angular = 0.0, 0.0
             self.state = 'HOLD'
@@ -118,14 +118,17 @@ class FollowerBase(Node):
                 f'{1000 * self.busy_time / self.frame_count:.0f} ms work per frame')
             self.frame_count, self.busy_time, self.report_time = 0, 0.0, end
 
-    def follow(self, box, image_width):
+    def follow(self, box, image_width, image_height):
         x1, y1, x2, y2 = (float(v) for v in box.xyxy[0])
-        linear = 0.0 if (y2 - y1) >= self.stop_box_height else self.forward_speed
+        # Head cut off by the image = very close. The box height is then too small to trust.
+        head_cut = y1 <= 0.02 * image_height
+        too_close = head_cut or (y2 - y1) >= self.stop_box_height
+        linear = 0.0 if too_close else self.forward_speed
         error = image_width / 2.0 - (x1 + x2) / 2.0      # positive = person on the left
         angular = error * self.steering_gain
         if abs(error) > 0.05 * image_width:
             self.last_direction = math.copysign(1.0, error)
-        self.state = 'FOLLOWING'
+        self.state = 'FOLLOWING, TOO CLOSE' if too_close else 'FOLLOWING'
         return linear, angular
 
     def search(self, now, dt):

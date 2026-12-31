@@ -34,6 +34,10 @@ class FollowOnePerson(FollowerBase):
             else:
                 action = 'Found the target again' if was_locked else 'Locked onto a person'
                 self.get_logger().info(f'{action}: ID {self.lock.target_id}')
+        if not self.lock.locked and people:
+            self.get_logger().info(
+                'Waiting to lock: the head and both sides of the body must be in the image',
+                throttle_duration_sec=2.0)
         if self.lock.last_distance is not None:
             self.get_logger().info(
                 f'colour distance {self.lock.last_distance:.2f} (0 = same clothes)',
