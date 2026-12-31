@@ -1,0 +1,27 @@
+# TurtleBot4 settings. enable_motion is false on purpose: turn it on from the command line.
+
+# Step 1: same movement as the original demo
+safe_follower:
+  ros__parameters:
+    enable_motion: false
+    cmd_vel_topic: /cmd_vel
+    forward_speed: 0.05       # m/s
+    search_speed: 0.05        # rad/s
+    search_angle_deg: 46.0
+    lost_wait: 0.0            # s
+    stop_box_height: 500.0    # pixels
+
+# N2: follow one person
+follow_one_person:
+  ros__parameters:
+    enable_motion: false
+    cmd_vel_topic: /cmd_vel
+    forward_speed: 0.05       # m/s, raise slowly after the first tests
+    search_speed: 0.3         # rad/s, a full turn takes about 21 s
+    search_angle_deg: 360.0
+    lost_wait: 1.0            # s, stand still before rotating
+    stop_box_height: 500.0    # pixels
+    # Measured 2026-12-30: same clothes mostly 0.04-0.38, different clothes 0.44-0.66
+    match_threshold: 0.38     # lower = stricter when finding the person again
+    reject_threshold: 0.50    # lower = drops a changed ID sooner
+    learn_threshold: 0.25     # only learn new lighting when this close to the first look
