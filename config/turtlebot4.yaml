@@ -25,6 +25,7 @@ follow_one_person:
     search_angle_deg: 360.0
     lost_wait: 1.0            # s, stand still before rotating
     stop_box_height: 500.0    # pixels
-    match_threshold: 0.38     # lower = stricter when finding the person again
-    reject_threshold: 0.50    # lower = drops a changed ID sooner
+    # Measured on video: same jacket up to 0.27, black against grey jacket from 0.40
+    match_threshold: 0.33     # lower = stricter when finding the person again
+    reject_threshold: 0.40    # lower = drops a changed ID sooner
     learn_threshold: 0.15     # remember a new look (near, far, turned) that differs by this much

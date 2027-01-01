@@ -24,8 +24,8 @@ class Person:
 def _histogram(hsv, mask):
     if cv2.countNonZero(mask) < 150:
         return None
-    # Brightness is included, because black and white clothes have no useful hue.
-    h = cv2.calcHist([hsv], [0, 1, 2], mask, [8, 4, 4], [0, 180, 0, 256, 0, 256])
+    # Black, grey and white only differ in brightness, so brightness gets 8 levels, like hue.
+    h = cv2.calcHist([hsv], [0, 1, 2], mask, [8, 4, 8], [0, 180, 0, 256, 0, 256])
     # Share each bin with its neighbours, so a small lighting change is a small difference.
     h = 0.6 * h + 0.2 * np.roll(h, 1, axis=0) + 0.2 * np.roll(h, -1, axis=0)
     for axis in (1, 2):
@@ -98,7 +98,7 @@ def profile_distance(a, b):
         return shirt
     trousers = cv2.compareHist(a[1], b[1], cv2.HISTCMP_BHATTACHARYYA)
     # The shirt counts more: many people wear similar dark trousers.
-    return 0.7 * shirt + 0.3 * trousers
+    return 0.9 * shirt + 0.1 * trousers
 
 
 def overlaps(a, b):
@@ -107,7 +107,7 @@ def overlaps(a, b):
 
 class PersonLock:
     def __init__(self, lock_frames=10, confirm_frames=5, mismatch_frames=10,
-                 match_threshold=0.38, reject_threshold=0.50, learn_threshold=0.15,
+                 match_threshold=0.33, reject_threshold=0.40, learn_threshold=0.15,
                  match_margin=0.08, max_looks=8):
         self.lock_frames = lock_frames            # frames before the first lock
         self.confirm_frames = confirm_frames      # frames before accepting a new ID

@@ -113,6 +113,17 @@ def test_black_and_white_are_different():
     assert play(lock, [(5, 480, WHITE, BLACK)], 10)[0] is None
 
 
+def test_black_grey_and_white_are_different():
+    shades = {'black': (40, 40, 40), 'grey': (115, 115, 115), 'white': (225, 225, 225)}
+    for name, shirt in shades.items():
+        for other, other_shirt in shades.items():
+            lock = PersonLock()
+            play(lock, [(1, 480, shirt, BLACK)], 10)
+            play(lock, NOBODY, 1)
+            found = play(lock, [(5, 480, other_shirt, BLACK)], 10)[0] is not None
+            assert found == (name == other), (name, other)
+
+
 def test_same_clothes_is_treated_as_unclear():
     lock = locked_on_red()
     play(lock, NOBODY, 1)
