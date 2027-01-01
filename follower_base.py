@@ -51,6 +51,7 @@ class FollowerBase(Node):
         self.last_frame_time = None       # end of processing, used by the watchdog
         self.last_callback_time = None    # start of processing, used to measure rotation
         self.frame_count, self.busy_time, self.report_time = 0, 0.0, time.monotonic()
+        self.yolo_time = 0.0
         self.motion_was_enabled = False
         self.state = 'STARTING'
 
@@ -72,8 +73,11 @@ class FollowerBase(Node):
         return YOLO(self.model_path)
 
     # ---------- override this in a feature node ----------
-    def select_target(self, image, boxes):
-        """Return (box or None, hold). hold=True means stand still for now."""
+    def select_target(self, image, boxes, keypoints):
+        """Return (box or None, hold). hold=True means stand still for now.
+
+        keypoints has one entry per box, or is None without a pose model.
+        """
         return (boxes[0] if boxes else None), False
 
     # ---------- main loop ----------
@@ -86,8 +90,14 @@ class FollowerBase(Node):
 
         image = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
         result = self.model.track(image, classes=[0], persist=True, verbose=False)[0]
-        boxes = [b for b in result.boxes if float(b.conf[0]) >= self.confidence]
-        target, hold = self.select_target(image, boxes)
+        self.yolo_time += time.monotonic() - now
+        keep = [i for i, b in enumerate(result.boxes) if float(b.conf[0]) >= self.confidence]
+        boxes = [result.boxes[i] for i in keep]
+        keypoints = None
+        if result.keypoints is not None:
+            data = result.keypoints.data.cpu()
+            keypoints = [data[i] for i in keep]
+        target, hold = self.select_target(image, boxes, keypoints)
 
         if target is not None:
             self.lost_since = None
@@ -115,8 +125,11 @@ class FollowerBase(Node):
         if elapsed >= 5.0:
             self.get_logger().info(
                 f'speed: {self.frame_count / elapsed:.1f} frames/s, '
-                f'{1000 * self.busy_time / self.frame_count:.0f} ms work per frame')
+                f'{1000 * self.busy_time / self.frame_count:.0f} ms work per frame '
+                f'(YOLO {1000 * self.yolo_time / self.frame_count:.0f} ms '
+                f'on {getattr(self.model, "device", "?")})')
             self.frame_count, self.busy_time, self.report_time = 0, 0.0, end
+            self.yolo_time = 0.0
 
     def follow(self, box, image_width, image_height):
         x1, y1, x2, y2 = (float(v) for v in box.xyxy[0])

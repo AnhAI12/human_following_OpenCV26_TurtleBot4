@@ -1,4 +1,5 @@
 """N2: follow one person, ignore the others, and rotate in place to find them again."""
+import numpy as np
 from std_srvs.srv import Trigger
 
 from follower_base import FollowerBase, run
@@ -14,17 +15,21 @@ class FollowOnePerson(FollowerBase):
             'mismatch_frames': 10,
             'match_threshold': 0.38,
             'reject_threshold': 0.50,
-            'learn_threshold': 0.25,
+            'learn_threshold': 0.15,
             'match_margin': 0.08,
+            'max_looks': 8,
         }
         for name, value in settings.items():
             settings[name] = self.declare_parameter(name, value).value
         self.lock = PersonLock(**settings)
         self.create_service(Trigger, '~/reset_target', self.reset_target)
 
-    def select_target(self, image, boxes):
+    def select_target(self, image, boxes, keypoints):
+        if keypoints is None:
+            raise RuntimeError('N2 needs a pose model: set model_path to yolo26n-pose.pt')
         people = [Person(None if b.id is None else int(b.id[0]),
-                         tuple(float(v) for v in b.xyxy[0])) for b in boxes]
+                         tuple(float(v) for v in b.xyxy[0]),
+                         np.array(k.tolist())) for b, k in zip(boxes, keypoints)]
         was_locked, old_id = self.lock.locked, self.lock.target_id
         index, hold = self.lock.update(image, people)
 
@@ -36,7 +41,7 @@ class FollowOnePerson(FollowerBase):
                 self.get_logger().info(f'{action}: ID {self.lock.target_id}')
         if not self.lock.locked and people:
             self.get_logger().info(
-                'Waiting to lock: the head and both sides of the body must be in the image',
+                'Waiting to lock: shoulders and hips must be visible',
                 throttle_duration_sec=2.0)
         if self.lock.last_distance is not None:
             self.get_logger().info(

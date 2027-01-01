@@ -3,3 +3,4 @@ __pycache__/
 .ultralytics/
 *.pt
 n2_log*.txt
+recording_*.avi

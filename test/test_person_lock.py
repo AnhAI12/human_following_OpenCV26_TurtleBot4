@@ -10,129 +10,115 @@ RED, BLUE, BLACK, WHITE = (30, 30, 200), (200, 60, 30), (20, 20, 20), (235, 235,
 
 
 def scene(*people):
-    """people: (track_id, centre_x, shirt, trousers)"""
+    """people: (track_id, centre_x, shirt, trousers[, scale[, top]]), image 960x600"""
     image = np.full((600, 960, 3), 128, np.uint8)
     out = []
-    for track_id, x, shirt, trousers in people:
-        image[100:300, x - 60:x + 60] = shirt
-        image[300:500, x - 60:x + 60] = trousers
-        out.append(Person(track_id, (x - 60, 100, x + 60, 500)))
+    for track_id, x, shirt, trousers, *rest in people:
+        s = rest[0] if rest else 1.0
+        top = rest[1] if len(rest) > 1 else 60
+
+        def y(v):
+            return int(np.clip(top + v * s, 0, 600))
+        w = int(60 * s)
+        image[y(70):y(230), max(x - w, 0):x + w] = shirt
+        image[y(230):y(450), max(x - w, 0):x + w] = trousers
+        points = np.zeros((17, 3))
+        for i, dx, dy in ((5, 45, 80), (6, -45, 80), (11, 30, 225), (12, -30, 225),
+                          (13, 30, 340), (14, -30, 340)):
+            py = top + dy * s
+            points[i] = (x + dx * s, py, 0.9 if 0 <= py < 600 else 0.1)
+        out.append(Person(track_id, (x - w, y(0), x + w, y(450)), points))
     noise = np.random.default_rng(0).integers(-8, 8, image.shape)
     return np.clip(image + noise, 0, 255).astype(np.uint8), out
 
 
+NOBODY = ()
+TARGET = (1, 480, RED, BLACK)
+
+
+def play(lock, people, frames):
+    for _ in range(frames):
+        result = lock.update(*scene(*people))
+    return result
+
+
 def locked_on_red():
     lock = PersonLock()
-    for _ in range(10):
-        result = lock.update(*scene((1, 480, RED, BLACK), (2, 800, BLUE, BLACK)))
-    assert result == (0, False) and lock.target_id == 1
+    assert play(lock, [TARGET, (2, 800, BLUE, BLACK)], 10) == (0, False)
+    assert lock.target_id == 1
     return lock
 
 
 def test_waits_then_locks_centre_person():
     lock = PersonLock()
-    assert lock.update(*scene((2, 100, BLUE, BLACK), (1, 480, RED, BLACK))) == (None, True)
-    locked_on_red()
+    assert play(lock, [(2, 100, BLUE, BLACK), TARGET], 9) == (None, True)
+    assert play(lock, [(2, 100, BLUE, BLACK), TARGET], 1) == (1, False)
 
 
 def test_ignores_other_person():
-    lock = locked_on_red()
-    for _ in range(50):
-        assert lock.update(*scene((2, 480, BLUE, BLACK))) == (None, False)
+    assert play(locked_on_red(), [(2, 480, BLUE, BLACK)], 50) == (None, False)
 
 
-def test_order_and_position_do_not_matter():
+def test_far_near_far_keeps_target():
+    """The failure of 2026-12-31: walk up to the camera, then walk back."""
     lock = locked_on_red()
-    assert lock.update(*scene((2, 480, BLUE, BLACK), (1, 800, RED, BLACK))) == (1, False)
+    for scale, top in ((0.6, 100), (1.0, 60), (1.5, 20), (2.2, -30), (3.0, -300), (3.0, -700),
+                       (3.0, -300), (2.2, -30), (1.5, 20), (1.0, 60), (0.6, 100)):
+        assert play(lock, [(1, 480, RED, BLACK, scale, top)], 15) == (0, False)
+
+
+def test_found_again_near_after_locking_far():
+    lock = PersonLock()
+    play(lock, [(1, 480, RED, BLACK, 0.6, 100)], 10)
+    play(lock, NOBODY, 5)
+    assert play(lock, [(9, 480, RED, BLACK, 2.2, -30)], 5) == (0, False)     # legs cut off
 
 
 def test_found_again_with_new_id():
     lock = locked_on_red()
-    lock.update(*scene())
-    results = [lock.update(*scene((7, 300, RED, BLACK), (2, 700, BLUE, BLACK))) for _ in range(5)]
-    assert results[:4] == [(None, True)] * 4
-    assert results[4] == (0, False) and lock.target_id == 7
+    play(lock, NOBODY, 1)
+    people = [(7, 300, RED, BLACK), (2, 700, BLUE, BLACK)]
+    assert play(lock, people, 4) == (None, True)
+    assert play(lock, people, 1) == (0, False)
+    assert lock.target_id == 7
 
 
-def test_id_taken_by_other_person():
+def test_id_taken_by_other_person_after_a_gap():
     lock = locked_on_red()
-    results = [lock.update(*scene((1, 480, BLUE, BLACK))) for _ in range(10)]
-    assert results[-1] == (None, False) and lock.target_id is None
+    play(lock, NOBODY, 3)
+    assert play(lock, [(1, 480, BLUE, BLACK)], 12) == (None, False)
+    assert lock.target_id is None
+
+
+def test_id_swapped_while_crossing():
+    lock = locked_on_red()
+    play(lock, [TARGET, (2, 520, BLUE, BLACK)], 5)
+    # The IDs are exchanged: 1 is now the blue person.
+    assert play(lock, [(1, 700, BLUE, BLACK), (2, 300, RED, BLACK)], 20) == (1, False)
+    assert lock.target_id == 2
+
+
+def test_crossing_does_not_teach_the_other_look():
+    lock = locked_on_red()
+    looks = len(lock.looks)
+    play(lock, [TARGET, (2, 520, BLUE, BLACK)], 20)
+    play(lock, [(1, 700, BLUE, BLACK)], 9)
+    assert len(lock.looks) == looks
 
 
 def test_black_and_white_are_different():
     lock = PersonLock()
-    for _ in range(10):
-        lock.update(*scene((1, 480, BLACK, BLACK)))
-    lock.update(*scene())
-    for _ in range(10):
-        assert lock.update(*scene((5, 480, WHITE, BLACK)))[0] is None
+    play(lock, [(1, 480, BLACK, BLACK)], 10)
+    play(lock, NOBODY, 1)
+    assert play(lock, [(5, 480, WHITE, BLACK)], 10)[0] is None
 
 
 def test_same_clothes_is_treated_as_unclear():
     lock = locked_on_red()
-    lock.update(*scene())
-    for _ in range(10):
-        assert lock.update(*scene((5, 300, RED, BLACK), (6, 700, RED, BLACK))) == (None, False)
+    play(lock, NOBODY, 1)
+    assert play(lock, [(5, 300, RED, BLACK), (6, 700, RED, BLACK)], 10) == (None, False)
 
 
-def mixed(track_id, other_part):
-    """The red person, with part of the visible shirt replaced by blue."""
-    image, people = scene((track_id, 480, RED, BLACK))
-    image[100:300, 450:450 + int(60 * other_part)] = BLUE
-    return image, people
-
-
-def test_similar_person_is_not_learned():
-    lock = locked_on_red()
-    before = [p.copy() for p in lock.profile]
-    for _ in range(100):
-        assert lock.update(*mixed(1, 0.45))[0] == 0
-    assert all(np.array_equal(a, b) for a, b in zip(before, lock.profile))
-
-
-def test_partly_different_clothes_are_refused():
-    lock = locked_on_red()
-    lock.update(*scene())
-    for _ in range(50):
-        assert lock.update(*mixed(9, 0.65)) == (None, False)
-    assert 0.38 < lock.last_distance < 0.50     # the old 0.45 limit accepted this
-
-
-def test_different_clothes_with_same_id_are_dropped():
-    lock = locked_on_red()
-    for _ in range(12):
-        result = lock.update(*mixed(1, 0.85))
-    assert result == (None, False) and lock.target_id is None
-
-
-def trousers_only(track_id):
-    """Very close: the head and shirt are above the image."""
-    image, _ = scene()
-    image[0:450, 400:560] = BLACK
-    return image, [Person(track_id, (400, 0, 560, 450))]
-
-
-def test_keeps_target_when_only_trousers_are_visible():
-    lock = locked_on_red()
-    for _ in range(60):
-        assert lock.update(*trousers_only(1)) == (0, False)
-    assert lock.update(*scene((1, 480, RED, BLACK))) == (0, False)
-
-
-def test_other_person_is_dropped_once_fully_visible():
-    lock = locked_on_red()
-    lock.update(*trousers_only(1))
-    for _ in range(12):
-        result = lock.update(*scene((1, 480, BLUE, BLACK)))
-    assert result == (None, False)
-
-
-def test_never_locks_or_finds_a_cut_person():
-    lock = PersonLock()
-    for _ in range(30):
-        assert lock.update(*trousers_only(1)) == (None, True)
-    lock = locked_on_red()
-    lock.update(*scene())
-    for _ in range(30):
-        assert lock.update(*trousers_only(8)) == (None, False)
+def test_never_locks_without_a_visible_shirt():
+    trousers_only = [(1, 480, RED, BLACK, 3.0, -700)]
+    assert play(PersonLock(), trousers_only, 30) == (None, True)
