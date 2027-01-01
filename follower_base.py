@@ -14,6 +14,8 @@ from rclpy.qos import QoSProfile
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import Image
 
+from distance import DistanceKeeper, person_distance
+
 
 class FollowerBase(Node):
     def __init__(self, node_name):
@@ -36,6 +38,13 @@ class FollowerBase(Node):
             'search_speed': 0.05,         # rad/s
             'search_angle_deg': 46.0,     # total rotation before giving up
             'lost_wait': 0.0,             # s, stand still before searching
+            # True: distance from ZED depth. False: guess from the person's height in the image.
+            'use_depth': False,
+            'depth_topic': '/zed/zed_node/depth/depth_registered',
+            'follow_distance': 0.9,       # m, stop at this distance
+            'restart_margin': 0.1,        # m, drive again when this much farther
+            'distance_gain': 0.3,         # m/s per metre, slows down when close
+            'max_depth_age': 0.5,         # s between the image and its depth
             'camera_timeout': 0.5,        # s without an image before stopping
         }
         for name, value in defaults.items():
@@ -54,6 +63,9 @@ class FollowerBase(Node):
         self.yolo_time = 0.0
         self.motion_was_enabled = False
         self.state = 'STARTING'
+        self.depth_msg = None
+        self.keeper = DistanceKeeper(self.follow_distance, self.restart_margin,
+                                     self.distance_gain, self.forward_speed)
 
         self.vel_pub = self.create_publisher(Twist, self.cmd_vel_topic, 10)
         # Always published, so the commands can be checked while motion is off.
@@ -62,6 +74,9 @@ class FollowerBase(Node):
         # Depth 1: always use the newest image, never a queue of old ones.
         self.create_subscription(
             Image, self.image_topic, self.image_callback, QoSProfile(depth=1))
+        if self.use_depth:
+            self.create_subscription(
+                Image, self.depth_topic, self.depth_callback, QoSProfile(depth=1))
         self.create_timer(0.1, self.watchdog)
 
         self.get_logger().info(
@@ -79,6 +94,22 @@ class FollowerBase(Node):
         keypoints has one entry per box, or is None without a pose model.
         """
         return (boxes[0] if boxes else None), False
+
+    # ---------- distance ----------
+    def depth_callback(self, msg):
+        self.depth_msg = msg
+
+    def measure_distance(self, box, image_msg):
+        """Metres to the person, or None if there is no recent, usable depth."""
+        if self.depth_msg is None:
+            return None
+        image_time, depth_time = (m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+                                  for m in (image_msg, self.depth_msg))
+        if abs(image_time - depth_time) > self.max_depth_age:
+            return None
+        depth = self.bridge.imgmsg_to_cv2(self.depth_msg, '32FC1')
+        return person_distance(depth, [float(v) for v in box.xyxy[0]],
+                               (image_msg.width, image_msg.height))
 
     # ---------- main loop ----------
     def image_callback(self, msg):
@@ -103,10 +134,14 @@ class FollowerBase(Node):
             self.lost_since = None
             self.searched_angle = 0.0
             linear, angular = self.follow(target, image.shape[1], image.shape[0])
+            if self.use_depth:
+                linear = self.follow_by_distance(self.measure_distance(target, msg))
         elif hold:
+            self.keeper.driving = False
             linear, angular = 0.0, 0.0
             self.state = 'HOLD'
         else:
+            self.keeper.driving = False
             linear, angular = self.search(now, dt)
 
         self.publish_velocity(linear, angular)
@@ -143,6 +178,16 @@ class FollowerBase(Node):
             self.last_direction = math.copysign(1.0, error)
         self.state = 'FOLLOWING, TOO CLOSE' if too_close else 'FOLLOWING'
         return linear, angular
+
+    def follow_by_distance(self, distance):
+        linear = self.keeper.speed(distance)
+        if distance is None:
+            self.state = 'FOLLOWING, NO DISTANCE, NOT DRIVING'
+        elif linear == 0.0:
+            self.state = f'FOLLOWING, CLOSE ENOUGH {distance:.2f} m'
+        else:
+            self.state = f'FOLLOWING {distance:.2f} m'
+        return linear
 
     def search(self, now, dt):
         """Wait, rotate in place up to the limit, then stop and keep watching."""

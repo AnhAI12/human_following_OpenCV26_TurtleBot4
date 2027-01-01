@@ -18,6 +18,9 @@ follow_one_person:
     model_path: yolo26n-pose.pt   # also finds shoulders, hips and knees
     cmd_vel_topic: /cmd_vel
     forward_speed: 0.05       # m/s, raise slowly after the first tests
+    use_depth: false          # true: real distance from the ZED instead of stop_box_height
+    follow_distance: 0.9      # m from the camera, stop here (only with use_depth)
+    restart_margin: 0.1       # m, so it drives again from 1.0 m (only with use_depth)
     search_speed: 0.3         # rad/s, a full turn takes about 21 s
     search_angle_deg: 360.0
     lost_wait: 1.0            # s, stand still before rotating
